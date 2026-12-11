@@ -1,0 +1,562 @@
+use crate::diff_parser::{parse_diff, DiffFile};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::PathBuf,
+};
+use tokio::sync::broadcast;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ReviewRecord {
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub old_blob: String,
+    pub new_blob: String,
+    pub reviewed_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AuditEvent {
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub action: String,
+    pub target_type: String,
+    pub path: String,
+    pub affected: usize,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct SavedState {
+    reviews: BTreeMap<String, Vec<ReviewRecord>>,
+    recent_events: Vec<AuditEvent>,
+}
+
+impl SavedState {
+    fn add_event(&mut self, event: AuditEvent) {
+        self.recent_events.push(event);
+        let excess = self.recent_events.len().saturating_sub(100);
+        self.recent_events.drain(..excess);
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FileView {
+    #[serde(flatten)]
+    pub file: DiffFile,
+    pub review_state: String,
+    pub reviewers: Vec<ReviewRecord>,
+    pub stale_reviewers: Vec<ReviewRecord>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UserSummary {
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub file_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Summary {
+    pub total: usize,
+    pub reviewed: usize,
+    pub stale: usize,
+    pub unreviewed: usize,
+    pub by_user: Vec<UserSummary>,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    pub title: String,
+    pub mr_url: Option<String>,
+    pub diff_file: String,
+    pub loaded_at: DateTime<Utc>,
+    pub summary: Summary,
+    pub files: Vec<FileView>,
+    pub recent_events: Vec<AuditEvent>,
+}
+
+#[derive(Deserialize)]
+pub struct ReviewRequest {
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub target_type: String,
+    pub path: String,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Delta {
+    pub changed_files: Vec<FileView>,
+    pub summary: Summary,
+    pub event: Option<AuditEvent>,
+}
+
+#[derive(Clone, Debug)]
+pub enum SseMessage {
+    Delta(Delta),
+    FullReload,
+}
+
+pub struct AppState {
+    pub title: String,
+    pub mr_url: Option<String>,
+    pub diff_file: PathBuf,
+    pub state_file: PathBuf,
+    loaded_at: DateTime<Utc>,
+    files: Vec<DiffFile>,
+    saved: SavedState,
+    pub events: broadcast::Sender<SseMessage>,
+}
+
+fn is_current(record: &ReviewRecord, file: &DiffFile) -> bool {
+    record.old_blob == file.old_blob && record.new_blob == file.new_blob
+}
+
+fn file_view(file: &DiffFile, saved: &SavedState) -> FileView {
+    let records = saved
+        .reviews
+        .get(&file.path)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut reviewers: Vec<_> = records
+        .iter()
+        .filter(|record| is_current(record, file))
+        .cloned()
+        .collect();
+    reviewers.sort_by_key(|record| record.reviewed_at);
+    let mut stale_reviewers = Vec::new();
+    let review_state = if !reviewers.is_empty() {
+        "reviewed"
+    } else if let Some(latest) = records.iter().max_by_key(|record| record.reviewed_at) {
+        stale_reviewers = records
+            .iter()
+            .filter(|record| {
+                record.old_blob == latest.old_blob && record.new_blob == latest.new_blob
+            })
+            .cloned()
+            .collect();
+        stale_reviewers.sort_by_key(|record| record.reviewed_at);
+        "stale"
+    } else {
+        "unreviewed"
+    };
+    FileView {
+        file: file.clone(),
+        review_state: review_state.into(),
+        reviewers,
+        stale_reviewers,
+    }
+}
+
+fn summarize(files: &[FileView]) -> Summary {
+    let mut summary = Summary {
+        total: files.len(),
+        ..Summary::default()
+    };
+    let mut users: BTreeMap<String, (UserSummary, DateTime<Utc>)> = BTreeMap::new();
+    for file in files {
+        match file.review_state.as_str() {
+            "reviewed" => summary.reviewed += 1,
+            "stale" => summary.stale += 1,
+            _ => summary.unreviewed += 1,
+        }
+        let mut counted = BTreeSet::new();
+        for record in &file.reviewers {
+            let (user, latest_at) = users.entry(record.user_id.clone()).or_insert_with(|| {
+                (
+                    UserSummary {
+                        user_id: record.user_id.clone(),
+                        user_name: record.user_name.clone(),
+                        file_count: 0,
+                    },
+                    record.reviewed_at,
+                )
+            });
+            if counted.insert(&record.user_id) {
+                user.file_count += 1;
+            }
+            if record.reviewed_at >= *latest_at {
+                user.user_name = record.user_name.clone();
+                *latest_at = record.reviewed_at;
+            }
+        }
+    }
+    summary.by_user = users.into_values().map(|(user, _)| user).collect();
+    summary.by_user.sort_by(|a, b| {
+        b.file_count
+            .cmp(&a.file_count)
+            .then(a.user_id.cmp(&b.user_id))
+    });
+    summary
+}
+
+impl AppState {
+    pub fn load(
+        diff_file: PathBuf,
+        state_file: PathBuf,
+        title: String,
+        mr_url: Option<String>,
+    ) -> Result<Self, String> {
+        if diff_file == state_file
+            || (diff_file.canonicalize().ok().is_some()
+                && diff_file.canonicalize().ok() == state_file.canonicalize().ok())
+        {
+            return Err("diff 文件与状态文件不能是同一文件".into());
+        }
+        let files = parse_diff(
+            &fs::read_to_string(&diff_file).map_err(|error| format!("读取 diff 失败: {error}"))?,
+        )?;
+        let mut saved: SavedState = match fs::read(&state_file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| format!("解析状态文件失败: {error}"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => SavedState::default(),
+            Err(error) => return Err(format!("读取状态文件失败: {error}")),
+        };
+        let excess = saved.recent_events.len().saturating_sub(100);
+        saved.recent_events.drain(..excess);
+        let (events, _) = broadcast::channel(128);
+        Ok(Self {
+            title,
+            mr_url,
+            diff_file,
+            state_file,
+            loaded_at: Utc::now(),
+            files,
+            saved,
+            events,
+        })
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let files: Vec<_> = self
+            .files
+            .iter()
+            .map(|file| file_view(file, &self.saved))
+            .collect();
+        Snapshot {
+            title: self.title.clone(),
+            mr_url: self.mr_url.clone(),
+            diff_file: self.diff_file.display().to_string(),
+            loaded_at: self.loaded_at,
+            summary: summarize(&files),
+            files,
+            recent_events: self.saved.recent_events.clone(),
+        }
+    }
+
+    fn persist(&self, saved: &SavedState) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(saved).map_err(|error| error.to_string())?;
+        let mut temp_name = self.state_file.as_os_str().to_os_string();
+        temp_name.push(".tmp");
+        let temp_path = PathBuf::from(temp_name);
+        let mut temp = fs::File::create(&temp_path)
+            .map_err(|error| format!("创建临时状态文件失败: {error}"))?;
+        temp.write_all(&bytes)
+            .and_then(|_| temp.sync_all())
+            .map_err(|error| format!("写入状态失败: {error}"))?;
+        drop(temp);
+        fs::rename(&temp_path, &self.state_file)
+            .map_err(|error| format!("替换状态文件失败: {error}"))
+    }
+
+    pub fn apply_review(&mut self, req: ReviewRequest) -> Result<Delta, String> {
+        let user_id = req.user_id.trim();
+        if user_id.is_empty() {
+            return Err("工号不能为空".into());
+        }
+        if !matches!(req.target_type.as_str(), "file" | "dir")
+            || !matches!(req.action.as_str(), "check" | "uncheck_self" | "clear_all")
+        {
+            return Err("无效的目标类型或操作".into());
+        }
+        let user_name = req
+            .user_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let directory_prefix = format!("{}/", req.path);
+        let targets: Vec<_> = self
+            .files
+            .iter()
+            .filter(|file| {
+                if req.target_type == "file" {
+                    file.path == req.path
+                } else {
+                    req.path.is_empty() || file.path.starts_with(&directory_prefix)
+                }
+            })
+            .collect();
+        if targets.is_empty() && !(req.target_type == "dir" && req.path.is_empty()) {
+            return Err("目标文件或目录不存在".into());
+        }
+        let mut next = self.saved.clone();
+        let at = Utc::now();
+        let mut changed_files = Vec::new();
+        for file in targets {
+            let records = next.reviews.entry(file.path.clone()).or_default();
+            let has_current = records.iter().any(|record| is_current(record, file));
+            let has_self = records
+                .iter()
+                .any(|record| record.user_id == user_id && is_current(record, file));
+            let changed = match req.action.as_str() {
+                "check" if !has_self && (req.target_type == "file" || !has_current) => {
+                    records.retain(|record| record.user_id != user_id);
+                    records.push(ReviewRecord {
+                        user_id: user_id.into(),
+                        user_name: user_name.clone(),
+                        old_blob: file.old_blob.clone(),
+                        new_blob: file.new_blob.clone(),
+                        reviewed_at: at,
+                    });
+                    true
+                }
+                "uncheck_self" => {
+                    records
+                        .retain(|record| !(record.user_id == user_id && is_current(record, file)));
+                    has_self
+                }
+                "clear_all" => {
+                    records.retain(|record| !is_current(record, file));
+                    has_current
+                }
+                _ => false,
+            };
+            if changed {
+                if records.is_empty() {
+                    next.reviews.remove(&file.path);
+                }
+                changed_files.push(file_view(file, &next));
+            }
+        }
+        if changed_files.is_empty() {
+            return Ok(Delta {
+                changed_files,
+                summary: self.snapshot().summary,
+                event: None,
+            });
+        }
+        let event = AuditEvent {
+            user_id: user_id.into(),
+            user_name,
+            action: req.action,
+            target_type: req.target_type,
+            path: req.path,
+            affected: changed_files.len(),
+            at,
+        };
+        next.add_event(event.clone());
+        self.persist(&next)?;
+        self.saved = next;
+        let delta = Delta {
+            changed_files,
+            summary: self.snapshot().summary,
+            event: Some(event),
+        };
+        let _ = self.events.send(SseMessage::Delta(delta.clone()));
+        Ok(delta)
+    }
+
+    pub fn reload(&mut self) -> Result<Snapshot, String> {
+        let files = parse_diff(
+            &fs::read_to_string(&self.diff_file)
+                .map_err(|error| format!("读取 diff 失败: {error}"))?,
+        )?;
+        let mut next = self.saved.clone();
+        let at = Utc::now();
+        next.add_event(AuditEvent {
+            user_id: "system".into(),
+            user_name: None,
+            action: "reload".into(),
+            target_type: "diff".into(),
+            path: self.diff_file.display().to_string(),
+            affected: files.len(),
+            at,
+        });
+        self.persist(&next)?;
+        self.files = files;
+        self.saved = next;
+        self.loaded_at = at;
+        let _ = self.events.send(SseMessage::FullReload);
+        Ok(self.snapshot())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Fixture {
+        dir: PathBuf,
+        state: AppState,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "mr-review-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let diff = dir.join("MR.diff");
+            fs::write(
+                &diff,
+                ":1 2 aaa bbb M\tsrc/a.rs\n:1 2 aaa ccc A\tsrc/b.rs\n:1 2 aaa ddd T\tsrc2/c.rs\n",
+            )
+            .unwrap();
+            let state =
+                AppState::load(diff, dir.join("MR.diff.state.json"), "Test".into(), None).unwrap();
+            Self { dir, state }
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+    fn request(user: &str, target: &str, path: &str, action: &str) -> ReviewRequest {
+        ReviewRequest {
+            user_id: user.into(),
+            user_name: Some(" Reviewer ".into()),
+            target_type: target.into(),
+            path: path.into(),
+            action: action.into(),
+        }
+    }
+
+    #[test]
+    fn file_checks_are_idempotent_and_only_remove_current_records() {
+        let mut fixture = Fixture::new();
+        let state = &mut fixture.state;
+        let mut receiver = state.events.subscribe();
+        assert!(state
+            .apply_review(request(" ", "file", "src/a.rs", "check"))
+            .is_err());
+        assert_eq!(
+            state
+                .apply_review(request(" alice ", "file", "src/a.rs", "check"))
+                .unwrap()
+                .changed_files
+                .len(),
+            1
+        );
+        assert!(matches!(receiver.try_recv().unwrap(), SseMessage::Delta(_)));
+        assert!(state
+            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .unwrap()
+            .event
+            .is_none());
+        state
+            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .unwrap();
+        let result = state
+            .apply_review(request("alice", "file", "src/a.rs", "uncheck_self"))
+            .unwrap();
+        assert_eq!(result.changed_files[0].reviewers.len(), 1);
+        assert_eq!(result.changed_files[0].reviewers[0].user_id, "bob");
+        let result = state
+            .apply_review(request("alice", "file", "src/a.rs", "clear_all"))
+            .unwrap();
+        assert_eq!(result.changed_files[0].review_state, "unreviewed");
+    }
+
+    #[test]
+    fn directory_check_preserves_colleagues_and_respects_boundaries() {
+        let mut fixture = Fixture::new();
+        let state = &mut fixture.state;
+        state
+            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .unwrap();
+        let delta = state
+            .apply_review(request("alice", "dir", "src", "check"))
+            .unwrap();
+        assert_eq!(delta.changed_files.len(), 1);
+        assert_eq!(delta.changed_files[0].file.path, "src/b.rs");
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.files[0].reviewers[0].user_id, "bob");
+        assert_eq!(snapshot.files[0].reviewers.len(), 1);
+        assert_eq!(snapshot.files[2].review_state, "unreviewed");
+        state
+            .apply_review(request("alice", "dir", "", "check"))
+            .unwrap();
+        assert_eq!(state.snapshot().summary.reviewed, 3);
+        state
+            .apply_review(request("alice", "dir", "", "uncheck_self"))
+            .unwrap();
+        assert_eq!(state.snapshot().summary.reviewed, 1);
+        state
+            .apply_review(request("alice", "dir", "src", "clear_all"))
+            .unwrap();
+        assert_eq!(state.snapshot().summary.reviewed, 0);
+    }
+
+    #[test]
+    fn reload_marks_changed_blobs_stale_and_recheck_replaces_own_history() {
+        let mut fixture = Fixture::new();
+        let state = &mut fixture.state;
+        state
+            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .unwrap();
+        state
+            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .unwrap();
+        fs::write(&state.diff_file, ":1 2 aaa changed M\tsrc/a.rs\n").unwrap();
+        let mut receiver = state.events.subscribe();
+        let snapshot = state.reload().unwrap();
+        assert_eq!(snapshot.summary.stale, 1);
+        assert_eq!(snapshot.files[0].stale_reviewers.len(), 2);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            SseMessage::FullReload
+        ));
+        state
+            .apply_review(request("alice", "dir", "src", "check"))
+            .unwrap();
+        assert_eq!(state.saved.reviews["src/a.rs"].len(), 2);
+        state
+            .apply_review(request("alice", "file", "src/a.rs", "clear_all"))
+            .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.files[0].review_state, "stale");
+        assert_eq!(snapshot.files[0].stale_reviewers[0].user_id, "bob");
+    }
+
+    #[test]
+    fn atomic_state_recovers_and_failed_persistence_does_not_commit() {
+        let mut fixture = Fixture::new();
+        let state = &mut fixture.state;
+        state
+            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .unwrap();
+        assert!(!fixture.dir.join("MR.diff.state.json.tmp").exists());
+        let restored = AppState::load(
+            state.diff_file.clone(),
+            state.state_file.clone(),
+            "Restored".into(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(restored.snapshot().files[0].reviewers[0].user_id, "alice");
+        assert_eq!(restored.snapshot().recent_events.len(), 1);
+        let mut receiver = state.events.subscribe();
+        let original_path = state.state_file.clone();
+        state.state_file = fixture.dir.join("missing/state.json");
+        assert!(state
+            .apply_review(request("bob", "file", "src/b.rs", "check"))
+            .is_err());
+        assert_eq!(state.snapshot().summary.reviewed, 1);
+        assert_eq!(state.snapshot().recent_events.len(), 1);
+        assert!(receiver.try_recv().is_err());
+        state.state_file = original_path;
+        for _ in 0..105 {
+            state.reload().unwrap();
+        }
+        assert_eq!(state.snapshot().recent_events.len(), 100);
+    }
+}
