@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>MR 文件检视</title>
+  <title>difftick</title>
   <style>
     :root{color-scheme:light;--bg:#f4f6fa;--line:#e1e6ef;--text:#233047;--muted:#748096;--blue:#3368d4;--green:#16835d;--yellow:#a16a0b}
     *{box-sizing:border-box}body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
     button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--text);padding:7px 11px}button:hover{background:#f0f4fc;border-color:#bfcee8}button:disabled{cursor:wait;opacity:.55}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
     .app{height:100%;display:flex;flex-direction:column}.top{flex:none;display:grid;grid-template-columns:minmax(180px,1fr) minmax(260px,1.1fr) auto;align-items:center;gap:22px;padding:18px 22px;background:#fff;border-bottom:1px solid var(--line);z-index:2}
-    h1{font-size:19px;line-height:1.35;margin:0 0 6px;overflow-wrap:anywhere}.connection{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.dot{width:7px;height:7px;border-radius:50%;background:#d5a226}.connection[data-state="live"] .dot{background:#20a66d}.connection[data-state="error"] .dot{background:#d36455}.mr-link{font-size:12px;margin-left:12px}.counts{display:flex;flex-wrap:wrap;gap:7px 12px;align-items:center;font-size:12px;margin-bottom:7px}.counts strong{font-size:14px}.progress{height:7px;border-radius:5px;background:#edf0f5;overflow:hidden}.progress span{height:100%;display:block;background:var(--green);transition:width .2s}.actions{display:flex;gap:7px;align-items:center}.identity{font-family:ui-monospace,monospace;color:var(--blue)}
+    h1{font-size:19px;line-height:1.35;margin:0 0 6px;overflow-wrap:anywhere}.connection{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.dot{width:7px;height:7px;border-radius:50%;background:#d5a226}.connection[data-state="live"] .dot{background:#20a66d}.connection[data-state="error"] .dot{background:#d36455}.counts{display:flex;flex-wrap:wrap;gap:7px 12px;align-items:center;font-size:12px;margin-bottom:7px}.counts strong{font-size:14px}.progress{height:7px;border-radius:5px;background:#edf0f5;overflow:hidden}.progress span{height:100%;display:block;background:var(--green);transition:width .2s}.actions{display:flex;gap:7px;align-items:center}.identity{font-family:ui-monospace,monospace;color:var(--blue)}
     .workspace{display:grid;grid-template-columns:minmax(0,72fr) minmax(260px,28fr);gap:16px;flex:1;min-height:0;padding:16px 20px 20px}.main-panel{display:flex;flex-direction:column;background:white;border:1px solid var(--line);border-radius:10px;min-height:0;min-width:0;overflow:hidden}.filters{flex:none;padding:13px 14px;border-bottom:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;align-items:center}.segments{display:flex;gap:2px;background:#eff2f7;padding:3px;border-radius:7px}.segments button{border:0;background:transparent;font-size:12px;padding:5px 8px;white-space:nowrap}.segments button.active{background:#fff;color:var(--blue);box-shadow:0 1px 4px #253e6120}.search{flex:1;min-width:160px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;width:180px}.expand-buttons{display:flex;gap:4px}.expand-buttons button{font-size:12px;padding:5px 7px}.filter-tag{display:flex;align-items:center;gap:8px;font-size:12px;padding:4px 8px;border-radius:5px;background:#edf3ff;color:var(--blue)}.filter-tag button{padding:0 3px;background:none;border:none;color:inherit}
-    .tree-scroll{overflow:auto;flex:1;min-height:0;padding:8px 0 20px;scrollbar-gutter:stable}.row{display:flex;align-items:center;gap:8px;min-height:39px;padding:6px 13px 6px calc(12px + var(--depth)*18px);border-bottom:1px solid #f1f3f7;min-width:fit-content}.row:hover{background:#f7f9fd}.dir-row{background:#fafbfd;font-weight:550}.row input[type="checkbox"]{width:15px;height:15px;accent-color:var(--green);cursor:pointer;margin:0;flex:none}.arrow{width:18px;flex:none;padding:0;border:0;background:none;color:#7b89a0;font-size:12px}.name{white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}.dir-name{border:0;padding:0;background:none;text-align:left;font-weight:550;color:inherit}.old-path{font-weight:400;color:var(--muted);font-size:11px;margin-left:6px}.badge{display:inline-block;font-size:11px;line-height:1.6;border-radius:4px;padding:1px 6px;white-space:nowrap}.reviewed{background:#e4f5ed;color:#187852}.stale{background:#fff2d4;color:var(--yellow)}.neutral{background:#edf0f5;color:#68758b}.git{font:600 11px/1.5 ui-monospace,monospace;width:22px;text-align:center;padding:1px 0;flex:none}.git-A{background:#e1f4e9;color:#178349}.git-M{background:#e7efff;color:#386bc2}.git-D{background:#ffeaeb;color:#c34a51}.git-R,.git-C{background:#f0e7ff;color:#8250b4}.git-T{background:#edf0f4;color:#6d7788}.status-area{margin-left:auto;display:flex;align-items:center;gap:4px;padding-left:14px;white-space:nowrap}.muted{color:var(--muted);font-size:12px}.participants{margin-left:5px;color:var(--muted);font:11px ui-monospace,monospace;white-space:nowrap;font-weight:400}.copy-path{opacity:0;font-size:11px;padding:1px 5px;flex:none}.row:hover .copy-path,.copy-path:focus-visible{opacity:1}.plus-one{color:var(--blue);font-size:11px;padding:1px 5px}.empty{padding:38px 20px;text-align:center;color:var(--muted)}
+    .tree-scroll{overflow:auto;flex:1;min-height:0;padding:8px 0 20px;scrollbar-gutter:stable}.row{display:flex;align-items:center;gap:8px;min-height:39px;padding:6px 13px 6px calc(12px + var(--depth)*18px);border-bottom:1px solid #f1f3f7;min-width:fit-content}.row:hover{background:#f7f9fd}.dir-row{background:#fafbfd;font-weight:550}.row input[type="checkbox"]{width:15px;height:15px;accent-color:var(--green);cursor:pointer;margin:0;flex:none}.arrow{width:18px;flex:none;padding:0;border:0;background:none;color:#7b89a0;font-size:12px}.name{white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}.dir-name{border:0;padding:0;background:none;text-align:left;font-weight:550;color:inherit}.badge{display:inline-block;font-size:11px;line-height:1.6;border-radius:4px;padding:1px 6px;white-space:nowrap}.checked{background:#e4f5ed;color:#187852}.stale{background:#fff2d4;color:var(--yellow)}.neutral{background:#edf0f5;color:#68758b}.change{font:600 11px/1.5 ui-monospace,monospace;width:22px;text-align:center;padding:1px 0;flex:none}.change-A{background:#e1f4e9;color:#178349}.change-M{background:#e7efff;color:#386bc2}.change-D{background:#ffeaeb;color:#c34a51}.status-area{margin-left:auto;display:flex;align-items:center;gap:4px;padding-left:14px;white-space:nowrap}.muted{color:var(--muted);font-size:12px}.participants{margin-left:5px;color:var(--muted);font:11px ui-monospace,monospace;white-space:nowrap;font-weight:400}.copy-path{opacity:0;font-size:11px;padding:1px 5px;flex:none}.row:hover .copy-path,.copy-path:focus-visible{opacity:1}.plus-one{color:var(--blue);font-size:11px;padding:1px 5px}.empty{padding:38px 20px;text-align:center;color:var(--muted)}
     .sidebar{overflow:auto;min-height:0;scrollbar-gutter:stable}.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}.card h2{font-size:14px;margin:0 0 14px}.card h2 small{font-size:11px;font-weight:400;color:var(--muted);margin-left:8px}.person{display:block;width:100%;border:0;border-radius:6px;text-align:left;padding:9px 7px;background:white;margin-bottom:4px}.person.selected{background:#edf3ff}.person-top{display:flex;gap:8px;justify-content:space-between;margin-bottom:7px;font-size:12px}.person-name{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.person .progress{height:4px}.person .progress span{background:#6b8eda}.audit{position:relative;padding:0 0 15px 14px;margin-left:3px;border-left:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}.audit:before{content:"";width:7px;height:7px;position:absolute;left:-4px;top:5px;background:#a4b9d9;border:2px solid white;border-radius:50%}.audit time{display:block;font-size:10px;color:var(--muted);margin-bottom:3px}.audit-user{font-weight:600}.audit-path{font:11px ui-monospace,monospace;color:var(--muted);margin-top:3px;white-space:pre-wrap}.footnote{font-size:11px;color:var(--muted);margin:12px 0 0}
     dialog{border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 80px #13254333;max-width:calc(100vw - 32px);width:420px;padding:24px;color:var(--text)}dialog::backdrop{background:#15263a55}dialog h2{margin:0 0 8px;font-size:19px}dialog p{font-size:13px;color:var(--muted);margin:0 0 18px}dialog label{display:block;font-size:13px;margin:13px 0 5px}dialog input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:6px}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}.primary{background:var(--blue);color:white;border-color:var(--blue)}.primary:hover{background:#285bbf;color:white}#reportDialog{width:850px}#reportText{display:block;width:100%;height:55vh;padding:14px;border:1px solid var(--line);border-radius:6px;resize:vertical;background:#f7f9fc;font:12px/1.7 ui-monospace,monospace;color:var(--text)}#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);max-width:90vw;background:#253752;color:white;border-radius:8px;padding:10px 18px;z-index:10;box-shadow:0 5px 24px #14253d30;white-space:pre-wrap}#toast:empty{display:none}[hidden]{display:none!important}
     @media(max-width:1180px){.top{grid-template-columns:minmax(160px,1fr) minmax(240px,1fr);gap:12px}.actions{grid-column:1/-1;justify-content:flex-end}.workspace{grid-template-columns:minmax(0,1fr) 260px;padding:12px;gap:12px}.participants{max-width:160px;overflow:hidden;text-overflow:ellipsis}}
@@ -22,48 +22,47 @@
 <div class="app">
   <header class="top">
     <div>
-      <h1 id="pageTitle">MR 文件检视</h1>
+      <h1 id="pageTitle">difftick</h1>
       <span id="connection" class="connection" data-state="connecting"><span class="dot"></span><span id="connectionText">连接中</span></span>
-      <a id="mrLink" class="mr-link" target="_blank" rel="noopener noreferrer" hidden>打开 CodeHub MR ↗</a>
     </div>
     <div>
-      <div class="counts"><strong id="totalText">正在加载…</strong><span id="unreviewedText"></span><span id="staleCount" class="badge stale" hidden></span></div>
-      <div id="globalProgress" class="progress" role="progressbar" aria-label="全局检视进度" aria-valuemin="0" aria-valuemax="100"><span id="globalBar" style="width:0%"></span></div>
+      <div class="counts"><strong id="totalText">正在加载…</strong><span id="uncheckedText"></span><span id="staleCount" class="badge stale" hidden></span></div>
+      <div id="globalProgress" class="progress" role="progressbar" aria-label="全局核对进度" aria-valuemin="0" aria-valuemax="100"><span id="globalBar" style="width:0%"></span></div>
     </div>
     <div class="actions">
       <button id="reloadButton">重新加载 diff</button>
       <button id="reportButton">导出报告</button>
-      <button id="identityButton" class="identity" title="点击切换工号">设置工号</button>
+      <button id="identityButton" class="identity" title="点击切换身份">设置身份</button>
     </div>
   </header>
   <main class="workspace">
-    <section class="main-panel" aria-label="文件检视列表">
+    <section class="main-panel" aria-label="文件核对列表">
       <div class="filters">
-        <div id="segments" class="segments" role="group" aria-label="检视状态筛选">
-          <button data-filter="all" class="active">全部</button><button data-filter="unreviewed">未检视</button><button data-filter="stale">需复核</button><button data-filter="reviewed">已检视</button><button data-filter="mine">我检视的</button>
+        <div id="segments" class="segments" role="group" aria-label="核对状态筛选">
+          <button data-filter="all" class="active">全部</button><button data-filter="unchecked">未核对</button><button data-filter="stale">需复核</button><button data-filter="checked">已核对</button><button data-filter="mine">我核对的</button>
         </div>
-        <input id="search" class="search" type="search" placeholder="搜索路径 / 工号 / 姓名" aria-label="搜索路径或工号">
+        <input id="search" class="search" type="search" placeholder="搜索路径 / 用户" aria-label="搜索路径或用户">
         <div class="expand-buttons"><button id="expandAll">全部展开</button><button id="collapseAll">全部折叠</button></div>
-        <span id="reviewerTag" class="filter-tag" hidden><span id="reviewerTagText"></span><button id="clearReviewer" aria-label="清除评审人筛选">×</button></span>
+        <span id="collaboratorTag" class="filter-tag" hidden><span id="collaboratorTagText"></span><button id="clearCollaborator" aria-label="清除协作者筛选">×</button></span>
       </div>
       <div id="tree" class="tree-scroll"><div class="empty">正在读取 diff…</div></div>
     </section>
     <aside id="sidebar" class="sidebar" aria-label="协作进度与动态">
-      <section class="card"><h2>评审人进度 <small>点击工号筛选</small></h2><div id="people"></div><p class="footnote">仅统计当前 blob 的检视记录；同一文件可由多人检视。</p></section>
+      <section class="card"><h2>协作者进度 <small>点击用户筛选</small></h2><div id="people"></div><p class="footnote">仅统计当前 diff 内容的核对记录；同一文件可由多人确认。</p></section>
       <section class="card"><h2>实时动态 <small>最近 100 条</small></h2><div id="activity"></div></section>
     </aside>
   </main>
 </div>
 <dialog id="identityDialog" aria-labelledby="identityTitle">
   <form id="identityForm">
-    <h2 id="identityTitle">设置检视身份</h2><p>工号保存在当前浏览器，用于标记你的检视记录。</p>
-    <label for="userId">工号 <span style="color:#c34a51">*</span></label><input id="userId" placeholder="y00847160" required autocomplete="username">
-    <label for="userName">姓名备注（选填）</label><input id="userName" placeholder="张三" autocomplete="name">
+    <h2 id="identityTitle">设置身份</h2><p>用户标识保存在当前浏览器，用于标记你的核对记录。</p>
+    <label for="userId">用户标识 <span style="color:#c34a51">*</span></label><input id="userId" placeholder="alice" required autocomplete="username">
+    <label for="userName">备注名（选填）</label><input id="userName" placeholder="张三" autocomplete="name">
     <div class="dialog-actions"><button id="identityCancel" type="button">取消</button><button class="primary" type="submit">保存并开始</button></div>
   </form>
 </dialog>
 <dialog id="reportDialog" aria-labelledby="reportTitle">
-  <h2 id="reportTitle">检视覆盖报告</h2><p>Markdown 格式，可直接复制到 CodeHub MR 评论区。</p>
+  <h2 id="reportTitle">Diff 核对报告</h2><p>Markdown 格式，可直接复制分享或归档。</p>
   <textarea id="reportText" readonly aria-label="Markdown 报告" spellcheck="false"></textarea>
   <div class="dialog-actions"><button id="reportClose">关闭</button><button id="copyReport" class="primary">一键复制</button></div>
 </dialog>
@@ -76,11 +75,11 @@ const token = value => encodeURIComponent(value);
 const percent = (count, total) => total ? (100 * count / total).toFixed(1) : '0.0';
 const timeText = value => new Date(value).toLocaleString('zh-CN', {hour12:false});
 const compare = (a,b) => a < b ? -1 : a > b ? 1 : 0;
-let model = null, currentUser = null, filter = 'all', reviewerFilter = '', busy = false;
+let model = null, currentUser = null, filter = 'all', collaboratorFilter = '', busy = false;
 let epoch = 0, refreshPromise = null, toastTimer;
 const collapsed = new Set();
 try {
-  const stored = JSON.parse(localStorage.getItem('mr_review_user'));
+  const stored = JSON.parse(localStorage.getItem('difftick_user'));
   if (stored && typeof stored.user_id === 'string' && stored.user_id.trim()) {
     currentUser = {user_id:stored.user_id.trim(),user_name:typeof stored.user_name === 'string' ? stored.user_name : null};
   }
@@ -120,11 +119,11 @@ function showIdentity() {
 $('identityForm').addEventListener('submit', event => {
   event.preventDefault();
   const user_id = $('userId').value.trim();
-  if (!user_id) { $('userId').setCustomValidity('请输入工号'); $('userId').reportValidity(); return; }
+  if (!user_id) { $('userId').setCustomValidity('请输入用户标识'); $('userId').reportValidity(); return; }
   const user_name = $('userName').value.trim() || null;
   currentUser = {user_id,user_name};
-  try { localStorage.setItem('mr_review_user', JSON.stringify(currentUser)); }
-  catch (_) { toast('浏览器无法保存身份，刷新后需重新填写工号'); }
+  try { localStorage.setItem('difftick_user', JSON.stringify(currentUser)); }
+  catch (_) { toast('浏览器无法保存身份，刷新后需重新填写用户标识'); }
   $('identityDialog').close();
   renderIdentity();
   render();
@@ -134,7 +133,7 @@ $('identityDialog').addEventListener('cancel', event => { if (!currentUser) even
 $('identityCancel').onclick = () => $('identityDialog').close();
 $('identityButton').onclick = showIdentity;
 function renderIdentity() {
-  $('identityButton').textContent = currentUser ? `${currentUser.user_id}${currentUser.user_name ? ' · '+currentUser.user_name : ''} ▾` : '设置工号';
+  $('identityButton').textContent = currentUser ? `${currentUser.user_id}${currentUser.user_name ? ' · '+currentUser.user_name : ''} ▾` : '设置身份';
 }
 
 function buildTree() {
@@ -155,31 +154,31 @@ function buildTree() {
 }
 function matches(file) {
   if (filter === 'mine') {
-    if (!file.reviewers.some(record => record.user_id === currentUser?.user_id)) return false;
-  } else if (filter !== 'all' && file.review_state !== filter) return false;
-  if (reviewerFilter && !file.reviewers.some(record => record.user_id === reviewerFilter)) return false;
+    if (!file.checkers.some(record => record.user_id === currentUser?.user_id)) return false;
+  } else if (filter !== 'all' && file.check_state !== filter) return false;
+  if (collaboratorFilter && !file.checkers.some(record => record.user_id === collaboratorFilter)) return false;
   const query = $('search').value.trim().toLowerCase();
-  return !query || [file.path,file.old_path,...file.reviewers.flatMap(record => [record.user_id,record.user_name]),
-    ...file.stale_reviewers.flatMap(record => [record.user_id,record.user_name])].some(value => String(value || '').toLowerCase().includes(query));
+  return !query || [file.path,...file.checkers.flatMap(record => [record.user_id,record.user_name]),
+    ...file.stale_checkers.flatMap(record => [record.user_id,record.user_name])].some(value => String(value || '').toLowerCase().includes(query));
 }
-function reviewerBadge(record) {
-  return `<span class="badge reviewed" title="${esc((record.user_name ? record.user_name+' · ' : '')+timeText(record.reviewed_at))}">${esc(record.user_id)}</span>`;
+function collaboratorBadge(record) {
+  return `<span class="badge checked" title="${esc((record.user_name ? record.user_name+' · ' : '')+timeText(record.checked_at))}">${esc(record.user_id)}</span>`;
 }
 function fileRow(file, depth) {
-  const reviewed = file.review_state === 'reviewed';
-  let status = '<span class="muted">未检视</span>';
-  if (file.review_state === 'stale') {
-    status = `<span class="badge stale" title="${esc(file.stale_reviewers.map(record => record.user_id+' · '+timeText(record.reviewed_at)).join('\n'))}">需复核 (原: ${esc(file.stale_reviewers.map(record => record.user_id).join(', '))})</span>`;
-  } else if (reviewed) {
-    status = file.reviewers.map(reviewerBadge).join('');
-    if (currentUser && !file.reviewers.some(record => record.user_id === currentUser.user_id)) {
+  const checked = file.check_state === 'checked';
+  let status = '<span class="muted">未核对</span>';
+  if (file.check_state === 'stale') {
+    status = `<span class="badge stale" title="${esc(file.stale_checkers.map(record => record.user_id+' · '+timeText(record.checked_at)).join('\n'))}">需复核 (原: ${esc(file.stale_checkers.map(record => record.user_id).join(', '))})</span>`;
+  } else if (checked) {
+    status = file.checkers.map(collaboratorBadge).join('');
+    if (currentUser && !file.checkers.some(record => record.user_id === currentUser.user_id)) {
       status += `<button class="plus-one" data-action="plus" data-path="${token(file.path)}" title="追加我的复核记录" ${busy?'disabled':''}>+1</button>`;
     }
   }
   return `<div class="row file-row" style="--depth:${depth}">
-    <span style="width:18px;flex:none"></span><input type="checkbox" data-type="file" data-path="${token(file.path)}" ${reviewed?'checked':''} ${busy?'disabled':''} aria-label="检视 ${esc(file.path)}">
-    <span class="badge git git-${esc(file.status)}">${esc(file.status)}</span>
-    <span class="name" title="${esc(file.path)}">${esc(file.path.split('/').pop())}${file.old_path ? `<span class="old-path">← ${esc(file.old_path)}</span>` : ''}</span>
+    <span style="width:18px;flex:none"></span><input type="checkbox" data-type="file" data-path="${token(file.path)}" ${checked?'checked':''} ${busy?'disabled':''} aria-label="核对 ${esc(file.path)}">
+    <span class="badge change change-${esc(file.status)}">${esc(file.status)}</span>
+    <span class="name" title="${esc(file.path)}">${esc(file.path.split('/').pop())}</span>
     <button class="copy-path" data-action="copy" data-path="${token(file.path)}" title="复制完整路径" aria-label="复制 ${esc(file.path)} 的完整路径">复制</button>
     <span class="status-area">${status}</span></div>`;
 }
@@ -191,16 +190,16 @@ function directoryRow(original, depth, visible, isRoot=false) {
   }
   const shown = node.all.filter(file => visible.has(file.path)).length;
   if (!shown) return '';
-  const total = node.all.length, reviewed = node.all.filter(file => file.review_state === 'reviewed').length;
-  const stale = node.all.some(file => file.review_state === 'stale');
-  const users = [...new Set(node.all.flatMap(file => file.reviewers.map(record => record.user_id)))].sort(compare);
+  const total = node.all.length, checked = node.all.filter(file => file.check_state === 'checked').length;
+  const stale = node.all.some(file => file.check_state === 'stale');
+  const users = [...new Set(node.all.flatMap(file => file.checkers.map(record => record.user_id)))].sort(compare);
   const participants = users.slice(0,3).join(', ')+(users.length>3 ? ` +${users.length-3}` : '');
   const closed = !$('search').value.trim() && collapsed.has(node.path);
   let html = `<div class="row dir-row" style="--depth:${depth}" title="目录操作作用于全部 ${total} 个文件${shown<total ? '；当前匹配 '+shown+' 个' : ''}">
     <button class="arrow" data-action="toggle" data-path="${token(node.path)}" aria-label="${closed?'展开':'折叠'} ${esc(name)}" aria-expanded="${!closed}">${closed?'▶':'▼'}</button>
-    <input type="checkbox" data-type="dir" data-path="${token(node.path)}" ${reviewed===total?'checked':''} data-partial="${reviewed>0 && reviewed<total}" ${busy?'disabled':''} aria-label="检视目录 ${esc(name)}">
+    <input type="checkbox" data-type="dir" data-path="${token(node.path)}" ${checked===total?'checked':''} data-partial="${checked>0 && checked<total}" ${busy?'disabled':''} aria-label="核对目录 ${esc(name)}">
     <button class="dir-name name" data-action="toggle" data-path="${token(node.path)}">${esc(name)}</button>
-    <span class="badge ${stale?'stale':reviewed===total?'reviewed':'neutral'}">${reviewed}/${total}</span>
+    <span class="badge ${stale?'stale':checked===total?'checked':'neutral'}">${checked}/${total}</span>
     <span class="participants" title="${esc(users.join(', '))}">${esc(participants)}</span></div>`;
   if (!closed) {
     for (const child of [...node.dirs.values()].sort((a,b) => compare(a.name,b.name))) html += directoryRow(child,depth+1,visible);
@@ -216,13 +215,13 @@ function renderTree() {
 function renderPeople() {
   $('people').innerHTML = model.summary.by_user.map(user => {
     const share = percent(user.file_count,model.summary.total);
-    return `<button class="person ${reviewerFilter===user.user_id?'selected':''}" data-user="${token(user.user_id)}" aria-pressed="${reviewerFilter===user.user_id}">
+    return `<button class="person ${collaboratorFilter===user.user_id?'selected':''}" data-user="${token(user.user_id)}" aria-pressed="${collaboratorFilter===user.user_id}">
       <span class="person-top"><span class="person-name">${esc(user.user_id)}${user.user_name ? ' · '+esc(user.user_name) : ''}</span><span>${user.file_count} <span class="muted">(${share}%)</span></span></span>
       <div class="progress"><span style="width:${share}%"></span></div></button>`;
-  }).join('') || '<div class="muted">等待第一位评审人完成检视</div>';
+  }).join('') || '<div class="muted">等待第一位协作者完成核对</div>';
 }
 function renderActivity() {
-  const actions = {check:'标记检视',uncheck_self:'撤回自己的检视',clear_all:'清除当前检视',reload:'重新加载 diff'};
+  const actions = {check:'标记核对',uncheck_self:'撤回自己的核对',clear_all:'清除当前核对',reload:'重新加载 diff'};
   $('activity').innerHTML = model.recent_events.slice().reverse().map(event => `<div class="audit">
     <time datetime="${esc(event.at)}" title="${esc(event.at)}">${esc(timeText(event.at))}</time>
     <span class="audit-user">${event.action==='reload'?'系统':esc(event.user_id)}${event.user_name?' · '+esc(event.user_name):''}</span> ${esc(actions[event.action] || event.action)} · ${event.affected} 个文件
@@ -232,22 +231,17 @@ function render() {
   if (!model) return;
   const treeScroll = $('tree').scrollTop, treeLeft = $('tree').scrollLeft, sideScroll = $('sidebar').scrollTop, sideLeft = $('sidebar').scrollLeft;
   $('pageTitle').textContent = model.title;
-  document.title = model.title+' · MR 检视';
+  document.title = model.title+' · difftick';
   $('pageTitle').title = `${model.diff_file}\n加载于 ${timeText(model.loaded_at)}`;
-  // Only HTTP(S) links are useful as MR destinations.
-  let mrUrl;
-  try { const parsed = new URL(model.mr_url); if (['http:','https:'].includes(parsed.protocol)) mrUrl = parsed.href; } catch (_) {}
-  $('mrLink').hidden = !mrUrl;
-  if (mrUrl) $('mrLink').href = mrUrl;
-  const summary = model.summary, share = percent(summary.reviewed,summary.total);
-  $('totalText').textContent = `已检视 ${summary.reviewed} / 总计 ${summary.total} (${share}%)`;
-  $('unreviewedText').textContent = `未检视 ${summary.unreviewed}`;
+  const summary = model.summary, share = percent(summary.checked,summary.total);
+  $('totalText').textContent = `已核对 ${summary.checked} / 总计 ${summary.total} (${share}%)`;
+  $('uncheckedText').textContent = `未核对 ${summary.unchecked}`;
   $('staleCount').hidden = !summary.stale;
   $('staleCount').textContent = `需复核 ${summary.stale}`;
   $('globalBar').style.width = share+'%';
   $('globalProgress').setAttribute('aria-valuenow',share);
-  $('reviewerTag').hidden = !reviewerFilter;
-  $('reviewerTagText').textContent = '评审人：'+reviewerFilter;
+  $('collaboratorTag').hidden = !collaboratorFilter;
+  $('collaboratorTagText').textContent = '协作者：'+collaboratorFilter;
   $('segments').querySelectorAll('button').forEach(button => {
     button.classList.toggle('active',button.dataset.filter === filter);
     button.setAttribute('aria-pressed',String(button.dataset.filter === filter));
@@ -271,12 +265,12 @@ function applyDelta(delta) {
   }
   render();
 }
-async function sendReview(type,path,action) {
+async function sendCheck(type,path,action) {
   if (!currentUser) { showIdentity(); render(); return; }
   if (busy) { render(); return; }
   busy = true; render();
   try {
-    await request('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...currentUser,target_type:type,path,action})});
+    await request('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...currentUser,target_type:type,path,action})});
     // SSE is the ordered update source; a POST response may arrive after a newer event.
     if (source.readyState !== EventSource.OPEN) { epoch++; await refreshState(); }
   } catch (error) { toast(error.message); }
@@ -288,20 +282,20 @@ $('tree').addEventListener('change', event => {
   if (!currentUser) { showIdentity(); render(); return; }
   const type = input.dataset.type, path = decodeURIComponent(input.dataset.path);
   const files = model.files.filter(file => type === 'file' ? file.path === path : !path || file.path.startsWith(path+'/'));
-  const allReviewed = files.length && files.every(file => file.review_state === 'reviewed');
+  const allChecked = files.length && files.every(file => file.check_state === 'checked');
   let action = 'check';
-  if (allReviewed) {
-    const hasSelf = files.some(file => file.reviewers.some(record => record.user_id === currentUser.user_id));
+  if (allChecked) {
+    const hasSelf = files.some(file => file.checkers.some(record => record.user_id === currentUser.user_id));
     if (hasSelf) action = 'uncheck_self';
     else {
-      if (!window.confirm(`这些检视记录属于其他同事。确定清除${type==='dir'?'此目录下 '+files.length+' 个文件':'此文件'}的当前检视记录，重置为未检视吗？`)) { render(); return; }
+      if (!window.confirm(`这些核对记录属于其他同事。确定清除${type==='dir'?'此目录下 '+files.length+' 个文件':'此文件'}的当前核对记录，重置为未核对吗？`)) { render(); return; }
       action = 'clear_all';
     }
   } else if (type === 'dir') {
-    const pending = files.filter(file => file.review_state !== 'reviewed').length;
-    if (pending>20 && !window.confirm(`将标记此目录下 ${pending} 个未检视 / 需复核文件为已检视，确定继续吗？`)) { render(); return; }
+    const pending = files.filter(file => file.check_state !== 'checked').length;
+    if (pending>20 && !window.confirm(`将标记此目录下 ${pending} 个未核对 / 需复核文件为已核对，确定继续吗？`)) { render(); return; }
   }
-  sendReview(type,path,action);
+  sendCheck(type,path,action);
 });
 $('tree').addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
@@ -310,7 +304,7 @@ $('tree').addEventListener('click', event => {
   if (button.dataset.action === 'toggle') {
     if (collapsed.has(path)) collapsed.delete(path); else collapsed.add(path);
     render();
-  } else if (button.dataset.action === 'plus') sendReview('file',path,'check');
+  } else if (button.dataset.action === 'plus') sendCheck('file',path,'check');
   else if (button.dataset.action === 'copy') copyText(path).then(() => toast('已复制完整路径')).catch(error => toast(error.message));
 });
 $('segments').addEventListener('click', event => {
@@ -318,10 +312,10 @@ $('segments').addEventListener('click', event => {
   if (button) { filter = button.dataset.filter; render(); }
 });
 $('search').addEventListener('input',render);
-$('clearReviewer').onclick = () => { reviewerFilter = ''; render(); };
+$('clearCollaborator').onclick = () => { collaboratorFilter = ''; render(); };
 $('people').addEventListener('click', event => {
   const button = event.target.closest('[data-user]');
-  if (button) { const user = decodeURIComponent(button.dataset.user); reviewerFilter = reviewerFilter === user ? '' : user; render(); }
+  if (button) { const user = decodeURIComponent(button.dataset.user); collaboratorFilter = collaboratorFilter === user ? '' : user; render(); }
 });
 $('expandAll').onclick = () => { collapsed.clear(); render(); };
 $('collapseAll').onclick = () => {

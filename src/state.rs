@@ -10,12 +10,11 @@ use std::{
 use tokio::sync::broadcast;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ReviewRecord {
+pub struct CheckRecord {
     pub user_id: String,
     pub user_name: Option<String>,
-    pub old_blob: String,
-    pub new_blob: String,
-    pub reviewed_at: DateTime<Utc>,
+    pub fingerprint: String,
+    pub checked_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -31,7 +30,7 @@ pub struct AuditEvent {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct SavedState {
-    reviews: BTreeMap<String, Vec<ReviewRecord>>,
+    checks: BTreeMap<String, Vec<CheckRecord>>,
     recent_events: Vec<AuditEvent>,
 }
 
@@ -47,9 +46,9 @@ impl SavedState {
 pub struct FileView {
     #[serde(flatten)]
     pub file: DiffFile,
-    pub review_state: String,
-    pub reviewers: Vec<ReviewRecord>,
-    pub stale_reviewers: Vec<ReviewRecord>,
+    pub check_state: String,
+    pub checkers: Vec<CheckRecord>,
+    pub stale_checkers: Vec<CheckRecord>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -62,16 +61,15 @@ pub struct UserSummary {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Summary {
     pub total: usize,
-    pub reviewed: usize,
+    pub checked: usize,
     pub stale: usize,
-    pub unreviewed: usize,
+    pub unchecked: usize,
     pub by_user: Vec<UserSummary>,
 }
 
 #[derive(Serialize)]
 pub struct Snapshot {
     pub title: String,
-    pub mr_url: Option<String>,
     pub diff_file: String,
     pub loaded_at: DateTime<Utc>,
     pub summary: Summary,
@@ -80,7 +78,7 @@ pub struct Snapshot {
 }
 
 #[derive(Deserialize)]
-pub struct ReviewRequest {
+pub struct CheckRequest {
     pub user_id: String,
     pub user_name: Option<String>,
     pub target_type: String,
@@ -103,7 +101,6 @@ pub enum SseMessage {
 
 pub struct AppState {
     pub title: String,
-    pub mr_url: Option<String>,
     pub diff_file: PathBuf,
     pub state_file: PathBuf,
     loaded_at: DateTime<Utc>,
@@ -112,43 +109,41 @@ pub struct AppState {
     pub events: broadcast::Sender<SseMessage>,
 }
 
-fn is_current(record: &ReviewRecord, file: &DiffFile) -> bool {
-    record.old_blob == file.old_blob && record.new_blob == file.new_blob
+fn is_current(record: &CheckRecord, file: &DiffFile) -> bool {
+    record.fingerprint == file.fingerprint
 }
 
 fn file_view(file: &DiffFile, saved: &SavedState) -> FileView {
     let records = saved
-        .reviews
+        .checks
         .get(&file.path)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let mut reviewers: Vec<_> = records
+    let mut checkers: Vec<_> = records
         .iter()
         .filter(|record| is_current(record, file))
         .cloned()
         .collect();
-    reviewers.sort_by_key(|record| record.reviewed_at);
-    let mut stale_reviewers = Vec::new();
-    let review_state = if !reviewers.is_empty() {
-        "reviewed"
-    } else if let Some(latest) = records.iter().max_by_key(|record| record.reviewed_at) {
-        stale_reviewers = records
+    checkers.sort_by_key(|record| record.checked_at);
+    let mut stale_checkers = Vec::new();
+    let check_state = if !checkers.is_empty() {
+        "checked"
+    } else if let Some(latest) = records.iter().max_by_key(|record| record.checked_at) {
+        stale_checkers = records
             .iter()
-            .filter(|record| {
-                record.old_blob == latest.old_blob && record.new_blob == latest.new_blob
-            })
+            .filter(|record| record.fingerprint == latest.fingerprint)
             .cloned()
             .collect();
-        stale_reviewers.sort_by_key(|record| record.reviewed_at);
+        stale_checkers.sort_by_key(|record| record.checked_at);
         "stale"
     } else {
-        "unreviewed"
+        "unchecked"
     };
     FileView {
         file: file.clone(),
-        review_state: review_state.into(),
-        reviewers,
-        stale_reviewers,
+        check_state: check_state.into(),
+        checkers,
+        stale_checkers,
     }
 }
 
@@ -159,13 +154,13 @@ fn summarize(files: &[FileView]) -> Summary {
     };
     let mut users: BTreeMap<String, (UserSummary, DateTime<Utc>)> = BTreeMap::new();
     for file in files {
-        match file.review_state.as_str() {
-            "reviewed" => summary.reviewed += 1,
+        match file.check_state.as_str() {
+            "checked" => summary.checked += 1,
             "stale" => summary.stale += 1,
-            _ => summary.unreviewed += 1,
+            _ => summary.unchecked += 1,
         }
         let mut counted = BTreeSet::new();
-        for record in &file.reviewers {
+        for record in &file.checkers {
             let (user, latest_at) = users.entry(record.user_id.clone()).or_insert_with(|| {
                 (
                     UserSummary {
@@ -173,15 +168,15 @@ fn summarize(files: &[FileView]) -> Summary {
                         user_name: record.user_name.clone(),
                         file_count: 0,
                     },
-                    record.reviewed_at,
+                    record.checked_at,
                 )
             });
             if counted.insert(&record.user_id) {
                 user.file_count += 1;
             }
-            if record.reviewed_at >= *latest_at {
+            if record.checked_at >= *latest_at {
                 user.user_name = record.user_name.clone();
-                *latest_at = record.reviewed_at;
+                *latest_at = record.checked_at;
             }
         }
     }
@@ -195,12 +190,7 @@ fn summarize(files: &[FileView]) -> Summary {
 }
 
 impl AppState {
-    pub fn load(
-        diff_file: PathBuf,
-        state_file: PathBuf,
-        title: String,
-        mr_url: Option<String>,
-    ) -> Result<Self, String> {
+    pub fn load(diff_file: PathBuf, state_file: PathBuf, title: String) -> Result<Self, String> {
         if diff_file == state_file
             || (diff_file.canonicalize().ok().is_some()
                 && diff_file.canonicalize().ok() == state_file.canonicalize().ok())
@@ -221,7 +211,6 @@ impl AppState {
         let (events, _) = broadcast::channel(128);
         Ok(Self {
             title,
-            mr_url,
             diff_file,
             state_file,
             loaded_at: Utc::now(),
@@ -239,7 +228,6 @@ impl AppState {
             .collect();
         Snapshot {
             title: self.title.clone(),
-            mr_url: self.mr_url.clone(),
             diff_file: self.diff_file.display().to_string(),
             loaded_at: self.loaded_at,
             summary: summarize(&files),
@@ -263,10 +251,10 @@ impl AppState {
             .map_err(|error| format!("替换状态文件失败: {error}"))
     }
 
-    pub fn apply_review(&mut self, req: ReviewRequest) -> Result<Delta, String> {
+    pub fn apply_check(&mut self, req: CheckRequest) -> Result<Delta, String> {
         let user_id = req.user_id.trim();
         if user_id.is_empty() {
-            return Err("工号不能为空".into());
+            return Err("用户标识不能为空".into());
         }
         if !matches!(req.target_type.as_str(), "file" | "dir")
             || !matches!(req.action.as_str(), "check" | "uncheck_self" | "clear_all")
@@ -298,7 +286,7 @@ impl AppState {
         let at = Utc::now();
         let mut changed_files = Vec::new();
         for file in targets {
-            let records = next.reviews.entry(file.path.clone()).or_default();
+            let records = next.checks.entry(file.path.clone()).or_default();
             let has_current = records.iter().any(|record| is_current(record, file));
             let has_self = records
                 .iter()
@@ -306,12 +294,11 @@ impl AppState {
             let changed = match req.action.as_str() {
                 "check" if !has_self && (req.target_type == "file" || !has_current) => {
                     records.retain(|record| record.user_id != user_id);
-                    records.push(ReviewRecord {
+                    records.push(CheckRecord {
                         user_id: user_id.into(),
                         user_name: user_name.clone(),
-                        old_blob: file.old_blob.clone(),
-                        new_blob: file.new_blob.clone(),
-                        reviewed_at: at,
+                        fingerprint: file.fingerprint.clone(),
+                        checked_at: at,
                     });
                     true
                 }
@@ -328,7 +315,7 @@ impl AppState {
             };
             if changed {
                 if records.is_empty() {
-                    next.reviews.remove(&file.path);
+                    next.checks.remove(&file.path);
                 }
                 changed_files.push(file_view(file, &next));
             }
@@ -399,19 +386,23 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!(
-                "mr-review-{}-{}",
+                "difftick-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             fs::create_dir_all(&dir).unwrap();
-            let diff = dir.join("MR.diff");
+            let diff = dir.join("sample.diff");
             fs::write(
                 &diff,
-                ":1 2 aaa bbb M\tsrc/a.rs\n:1 2 aaa ccc A\tsrc/b.rs\n:1 2 aaa ddd T\tsrc2/c.rs\n",
+                concat!(
+                    "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n",
+                    "diff --git a/src/b.rs b/src/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/b.rs\n@@ -0,0 +1 @@\n+added\n",
+                    "diff --git a/src2/c.rs b/src2/c.rs\n--- a/src2/c.rs\n+++ b/src2/c.rs\n@@ -1 +1 @@\n-old\n+new\n",
+                ),
             )
             .unwrap();
             let state =
-                AppState::load(diff, dir.join("MR.diff.state.json"), "Test".into(), None).unwrap();
+                AppState::load(diff, dir.join("sample.diff.state.json"), "Test".into()).unwrap();
             Self { dir, state }
         }
     }
@@ -420,10 +411,10 @@ mod tests {
             let _ = fs::remove_dir_all(&self.dir);
         }
     }
-    fn request(user: &str, target: &str, path: &str, action: &str) -> ReviewRequest {
-        ReviewRequest {
+    fn request(user: &str, target: &str, path: &str, action: &str) -> CheckRequest {
+        CheckRequest {
             user_id: user.into(),
-            user_name: Some(" Reviewer ".into()),
+            user_name: Some(" Collaborator ".into()),
             target_type: target.into(),
             path: path.into(),
             action: action.into(),
@@ -436,11 +427,11 @@ mod tests {
         let state = &mut fixture.state;
         let mut receiver = state.events.subscribe();
         assert!(state
-            .apply_review(request(" ", "file", "src/a.rs", "check"))
+            .apply_check(request(" ", "file", "src/a.rs", "check"))
             .is_err());
         assert_eq!(
             state
-                .apply_review(request(" alice ", "file", "src/a.rs", "check"))
+                .apply_check(request(" alice ", "file", "src/a.rs", "check"))
                 .unwrap()
                 .changed_files
                 .len(),
@@ -448,22 +439,22 @@ mod tests {
         );
         assert!(matches!(receiver.try_recv().unwrap(), SseMessage::Delta(_)));
         assert!(state
-            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .apply_check(request("alice", "file", "src/a.rs", "check"))
             .unwrap()
             .event
             .is_none());
         state
-            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .apply_check(request("bob", "file", "src/a.rs", "check"))
             .unwrap();
         let result = state
-            .apply_review(request("alice", "file", "src/a.rs", "uncheck_self"))
+            .apply_check(request("alice", "file", "src/a.rs", "uncheck_self"))
             .unwrap();
-        assert_eq!(result.changed_files[0].reviewers.len(), 1);
-        assert_eq!(result.changed_files[0].reviewers[0].user_id, "bob");
+        assert_eq!(result.changed_files[0].checkers.len(), 1);
+        assert_eq!(result.changed_files[0].checkers[0].user_id, "bob");
         let result = state
-            .apply_review(request("alice", "file", "src/a.rs", "clear_all"))
+            .apply_check(request("alice", "file", "src/a.rs", "clear_all"))
             .unwrap();
-        assert_eq!(result.changed_files[0].review_state, "unreviewed");
+        assert_eq!(result.changed_files[0].check_state, "unchecked");
     }
 
     #[test]
@@ -471,60 +462,78 @@ mod tests {
         let mut fixture = Fixture::new();
         let state = &mut fixture.state;
         state
-            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .apply_check(request("bob", "file", "src/a.rs", "check"))
             .unwrap();
         let delta = state
-            .apply_review(request("alice", "dir", "src", "check"))
+            .apply_check(request("alice", "dir", "src", "check"))
             .unwrap();
         assert_eq!(delta.changed_files.len(), 1);
         assert_eq!(delta.changed_files[0].file.path, "src/b.rs");
         let snapshot = state.snapshot();
-        assert_eq!(snapshot.files[0].reviewers[0].user_id, "bob");
-        assert_eq!(snapshot.files[0].reviewers.len(), 1);
-        assert_eq!(snapshot.files[2].review_state, "unreviewed");
+        assert_eq!(snapshot.files[0].checkers[0].user_id, "bob");
+        assert_eq!(snapshot.files[0].checkers.len(), 1);
+        assert_eq!(snapshot.files[2].check_state, "unchecked");
         state
-            .apply_review(request("alice", "dir", "", "check"))
+            .apply_check(request("alice", "dir", "", "check"))
             .unwrap();
-        assert_eq!(state.snapshot().summary.reviewed, 3);
+        assert_eq!(state.snapshot().summary.checked, 3);
         state
-            .apply_review(request("alice", "dir", "", "uncheck_self"))
+            .apply_check(request("alice", "dir", "", "uncheck_self"))
             .unwrap();
-        assert_eq!(state.snapshot().summary.reviewed, 1);
+        assert_eq!(state.snapshot().summary.checked, 1);
         state
-            .apply_review(request("alice", "dir", "src", "clear_all"))
+            .apply_check(request("alice", "dir", "src", "clear_all"))
             .unwrap();
-        assert_eq!(state.snapshot().summary.reviewed, 0);
+        assert_eq!(state.snapshot().summary.checked, 0);
     }
 
     #[test]
-    fn reload_marks_changed_blobs_stale_and_recheck_replaces_own_history() {
+    fn reload_marks_changed_content_stale_and_recheck_replaces_own_history() {
         let mut fixture = Fixture::new();
         let state = &mut fixture.state;
         state
-            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .apply_check(request("alice", "file", "src/a.rs", "check"))
             .unwrap();
         state
-            .apply_review(request("bob", "file", "src/a.rs", "check"))
+            .apply_check(request("bob", "file", "src/a.rs", "check"))
             .unwrap();
-        fs::write(&state.diff_file, ":1 2 aaa changed M\tsrc/a.rs\n").unwrap();
+        fs::write(
+            &state.diff_file,
+            "--- before/src/a.rs\t2020\n+++ after/src/a.rs\t2026\n@@ -1 +1 @@\n-old\n+new\n",
+        )
+        .unwrap();
+        let snapshot = state.reload().unwrap();
+        assert_eq!(snapshot.summary.checked, 1);
+        assert_eq!(snapshot.summary.by_user.len(), 2);
+        assert!(snapshot
+            .summary
+            .by_user
+            .iter()
+            .all(|user| user.file_count == 1));
+        fs::write(
+            &state.diff_file,
+            "--- before/src/a.rs\n+++ after/src/a.rs\n@@ -1 +1 @@\n-old\n+changed\n",
+        )
+        .unwrap();
         let mut receiver = state.events.subscribe();
         let snapshot = state.reload().unwrap();
         assert_eq!(snapshot.summary.stale, 1);
-        assert_eq!(snapshot.files[0].stale_reviewers.len(), 2);
+        assert!(snapshot.summary.by_user.is_empty());
+        assert_eq!(snapshot.files[0].stale_checkers.len(), 2);
         assert!(matches!(
             receiver.try_recv().unwrap(),
             SseMessage::FullReload
         ));
         state
-            .apply_review(request("alice", "dir", "src", "check"))
+            .apply_check(request("alice", "dir", "src", "check"))
             .unwrap();
-        assert_eq!(state.saved.reviews["src/a.rs"].len(), 2);
+        assert_eq!(state.saved.checks["src/a.rs"].len(), 2);
         state
-            .apply_review(request("alice", "file", "src/a.rs", "clear_all"))
+            .apply_check(request("alice", "file", "src/a.rs", "clear_all"))
             .unwrap();
         let snapshot = state.snapshot();
-        assert_eq!(snapshot.files[0].review_state, "stale");
-        assert_eq!(snapshot.files[0].stale_reviewers[0].user_id, "bob");
+        assert_eq!(snapshot.files[0].check_state, "stale");
+        assert_eq!(snapshot.files[0].stale_checkers[0].user_id, "bob");
     }
 
     #[test]
@@ -532,25 +541,35 @@ mod tests {
         let mut fixture = Fixture::new();
         let state = &mut fixture.state;
         state
-            .apply_review(request("alice", "file", "src/a.rs", "check"))
+            .apply_check(request("alice", "file", "src/a.rs", "check"))
             .unwrap();
-        assert!(!fixture.dir.join("MR.diff.state.json.tmp").exists());
+        assert!(!fixture.dir.join("sample.diff.state.json.tmp").exists());
         let restored = AppState::load(
             state.diff_file.clone(),
             state.state_file.clone(),
             "Restored".into(),
-            None,
         )
         .unwrap();
-        assert_eq!(restored.snapshot().files[0].reviewers[0].user_id, "alice");
+        assert_eq!(restored.snapshot().files[0].checkers[0].user_id, "alice");
+        assert_eq!(restored.snapshot().files[0].check_state, "checked");
+        assert_eq!(
+            restored.snapshot().files[0].checkers[0]
+                .user_name
+                .as_deref(),
+            Some("Collaborator")
+        );
+        assert_eq!(
+            restored.snapshot().files[0].checkers[0].fingerprint,
+            state.snapshot().files[0].file.fingerprint
+        );
         assert_eq!(restored.snapshot().recent_events.len(), 1);
         let mut receiver = state.events.subscribe();
         let original_path = state.state_file.clone();
         state.state_file = fixture.dir.join("missing/state.json");
         assert!(state
-            .apply_review(request("bob", "file", "src/b.rs", "check"))
+            .apply_check(request("bob", "file", "src/b.rs", "check"))
             .is_err());
-        assert_eq!(state.snapshot().summary.reviewed, 1);
+        assert_eq!(state.snapshot().summary.checked, 1);
         assert_eq!(state.snapshot().recent_events.len(), 1);
         assert!(receiver.try_recv().is_err());
         state.state_file = original_path;

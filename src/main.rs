@@ -7,9 +7,9 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
 #[derive(Parser)]
-#[command(about = "协作跟踪 git raw diff 的文件级检视进度")]
+#[command(name = "difftick", about = "协作跟踪 diff 文件清单的逐文件核对进度")]
 struct Args {
-    /// git diff --raw -M baseline HEAD 输出的文件
+    /// diff 文件路径，支持普通 diff 与 git diff 格式
     diff_file: PathBuf,
     #[arg(long, default_value = "0.0.0.0:8080")]
     bind: SocketAddr,
@@ -17,8 +17,6 @@ struct Args {
     state: Option<PathBuf>,
     #[arg(long)]
     title: Option<String>,
-    #[arg(long)]
-    mr_url: Option<String>,
 }
 
 #[tokio::main]
@@ -36,7 +34,7 @@ async fn main() -> Result<(), String> {
             .to_string_lossy()
             .into_owned()
     });
-    let state = state::AppState::load(args.diff_file, state_file, title, args.mr_url)?;
+    let state = state::AppState::load(args.diff_file, state_file, title)?;
     let count = state.snapshot().summary.total;
     let listener = tokio::net::TcpListener::bind(args.bind)
         .await

@@ -1,4 +1,4 @@
-use crate::state::{AppState, Delta, ReviewRequest, Snapshot, SseMessage};
+use crate::state::{AppState, CheckRequest, Delta, Snapshot, SseMessage};
 use axum::{
     extract::State,
     http::{header, StatusCode},
@@ -22,7 +22,7 @@ pub fn router(state: SharedState) -> Router {
             get(|| async { Html(include_str!("../static/index.html")) }),
         )
         .route("/api/state", get(snapshot))
-        .route("/api/review", post(review))
+        .route("/api/check", post(check))
         .route("/api/reload", post(reload))
         .route("/api/events", get(events))
         .route("/api/report", get(report))
@@ -42,14 +42,14 @@ async fn snapshot(State(state): State<SharedState>) -> Json<Snapshot> {
     Json(state.lock().await.snapshot())
 }
 
-async fn review(
+async fn check(
     State(state): State<SharedState>,
-    Json(req): Json<ReviewRequest>,
+    Json(req): Json<CheckRequest>,
 ) -> Result<Json<Delta>, (StatusCode, String)> {
     state
         .lock()
         .await
-        .apply_review(req)
+        .apply_check(req)
         .map(Json)
         .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
@@ -111,13 +111,13 @@ async fn report(State(state): State<SharedState>) -> impl IntoResponse {
     let percent = if summary.total == 0 {
         0.0
     } else {
-        summary.reviewed as f64 * 100.0 / summary.total as f64
+        summary.checked as f64 * 100.0 / summary.total as f64
     };
-    let mut text = format!("# {} — 检视覆盖报告\n\n已检视 **{} / {} ({percent:.1}%)**；未检视 **{}**；需复核 **{}**。\n\nDiff：{}\n\n加载时间：{}\n\n## 评审人及文件清单\n\n",
-        markdown_text(&snapshot.title), summary.reviewed, summary.total, summary.unreviewed, summary.stale,
+    let mut text = format!("# {} — Diff 核对报告\n\n已核对 **{} / {} ({percent:.1}%)**；未核对 **{}**；需复核 **{}**。\n\nDiff：{}\n\n加载时间：{}\n\n## 协作者及文件清单\n\n",
+        markdown_text(&snapshot.title), summary.checked, summary.total, summary.unchecked, summary.stale,
         inline_code(&snapshot.diff_file), snapshot.loaded_at.to_rfc3339());
     if summary.by_user.is_empty() {
-        text.push_str("暂无当前版本的检视记录。\n\n");
+        text.push_str("暂无当前版本的核对记录。\n\n");
     }
     for user in &summary.by_user {
         text.push_str(&format!(
@@ -131,9 +131,9 @@ async fn report(State(state): State<SharedState>) -> impl IntoResponse {
         ));
         for file in &snapshot.files {
             if file
-                .reviewers
+                .checkers
                 .iter()
-                .any(|reviewer| reviewer.user_id == user.user_id)
+                .any(|checker| checker.user_id == user.user_id)
             {
                 text.push_str(&format!("- [x] {}\n", inline_code(&file.file.path)));
             }
@@ -142,10 +142,10 @@ async fn report(State(state): State<SharedState>) -> impl IntoResponse {
     }
     text.push_str("## 完整文件清单\n\n");
     for file in &snapshot.files {
-        let status = match file.review_state.as_str() {
-            "reviewed" => format!(
-                "已检视：{}",
-                file.reviewers
+        let status = match file.check_state.as_str() {
+            "checked" => format!(
+                "已核对：{}",
+                file.checkers
                     .iter()
                     .map(|record| inline_code(&record.user_id))
                     .collect::<Vec<_>>()
@@ -153,46 +153,41 @@ async fn report(State(state): State<SharedState>) -> impl IntoResponse {
             ),
             "stale" => format!(
                 "需复核 (原：{})",
-                file.stale_reviewers
+                file.stale_checkers
                     .iter()
                     .map(|record| inline_code(&record.user_id))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            _ => "未检视".into(),
+            _ => "未核对".into(),
         };
         text.push_str(&format!(
-            "- [{}] {} [{}]{} — {status}\n",
-            if file.review_state == "reviewed" {
+            "- [{}] {} [{}] — {status}\n",
+            if file.check_state == "checked" {
                 "x"
             } else {
                 " "
             },
             inline_code(&file.file.path),
-            file.file.status,
-            file.file
-                .old_path
-                .as_ref()
-                .map(|path| format!(" ← {}", inline_code(path)))
-                .unwrap_or_default()
+            file.file.status
         ));
     }
-    text.push_str("\n## 剩余未检视 / 需复核\n\n");
-    if summary.unreviewed + summary.stale == 0 {
-        text.push_str("全部文件已检视。\n");
+    text.push_str("\n## 剩余未核对 / 需复核\n\n");
+    if summary.unchecked + summary.stale == 0 {
+        text.push_str("全部文件已核对。\n");
     }
     for file in snapshot
         .files
         .iter()
-        .filter(|file| file.review_state != "reviewed")
+        .filter(|file| file.check_state != "checked")
     {
         text.push_str(&format!(
             "- [ ] {} — {}\n",
             inline_code(&file.file.path),
-            if file.review_state == "stale" {
+            if file.check_state == "stale" {
                 "需复核"
             } else {
-                "未检视"
+                "未核对"
             }
         ));
     }
