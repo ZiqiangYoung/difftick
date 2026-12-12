@@ -6,6 +6,8 @@ difftick 是单二进制的 diff 文件清单协作核对工具。读取 diff �
 
 支持普通 unified diff 和 git unified diff，文件变更统一显示为新增（A）、修改（M）、删除（D）。
 
+按原始字节解析 diff 并计算指纹，支持多编码与混用编码文件；非 UTF-8 路径按 UTF-8 / GB18030 回退解码。
+
 普通 diff：
 
 ```sh

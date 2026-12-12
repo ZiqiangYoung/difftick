@@ -197,9 +197,8 @@ impl AppState {
         {
             return Err("diff 文件与状态文件不能是同一文件".into());
         }
-        let files = parse_diff(
-            &fs::read_to_string(&diff_file).map_err(|error| format!("读取 diff 失败: {error}"))?,
-        )?;
+        let files =
+            parse_diff(&fs::read(&diff_file).map_err(|error| format!("读取 diff 失败: {error}"))?)?;
         let mut saved: SavedState = match fs::read(&state_file) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|error| format!("解析状态文件失败: {error}"))?,
@@ -350,8 +349,7 @@ impl AppState {
 
     pub fn reload(&mut self) -> Result<Snapshot, String> {
         let files = parse_diff(
-            &fs::read_to_string(&self.diff_file)
-                .map_err(|error| format!("读取 diff 失败: {error}"))?,
+            &fs::read(&self.diff_file).map_err(|error| format!("读取 diff 失败: {error}"))?,
         )?;
         let mut next = self.saved.clone();
         let at = Utc::now();
@@ -534,6 +532,50 @@ mod tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.files[0].check_state, "stale");
         assert_eq!(snapshot.files[0].stale_checkers[0].user_id, "bob");
+    }
+
+    #[test]
+    fn mixed_encoding_load_and_reload_marks_changed_gbk_content_stale() {
+        let mut fixture = Fixture::new();
+        let mut input = [
+            b"diff --git a/\xD6\xD0\xCE\xC4.txt b/\xD6\xD0\xCE\xC4.txt\n".as_slice(),
+            b"--- a/\xD6\xD0\xCE\xC4.txt\n+++ b/\xD6\xD0\xCE\xC4.txt\n@@ -1,2 +1,2 @@\n",
+            "-旧\n".as_bytes(),
+            b"-\xBE\xC9\n",
+            "+新\n".as_bytes(),
+            b"+\xD0\xC2\n",
+        ]
+        .concat();
+        let state = &mut fixture.state;
+        fs::write(&state.diff_file, &input).unwrap();
+        *state = AppState::load(
+            state.diff_file.clone(),
+            state.state_file.clone(),
+            "Mixed encodings".into(),
+        )
+        .unwrap();
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.files[0].file.path, "中文.txt");
+        assert_eq!(snapshot.files[0].check_state, "unchecked");
+        let fingerprint = snapshot.files[0].file.fingerprint.clone();
+        state
+            .apply_check(request("alice", "file", "中文.txt", "check"))
+            .unwrap();
+        assert_eq!(state.snapshot().files[0].check_state, "checked");
+        let index = input
+            .windows(2)
+            .position(|part| part == b"\xD0\xC2")
+            .unwrap();
+        input[index + 1] = 0xC3;
+        fs::write(&state.diff_file, input).unwrap();
+        let snapshot = state.reload().unwrap();
+        assert_ne!(snapshot.files[0].file.fingerprint, fingerprint);
+        assert_eq!(snapshot.files[0].check_state, "stale");
+        assert_eq!(snapshot.summary.stale, 1);
+        assert_eq!(snapshot.summary.checked, 0);
+        assert!(snapshot.files[0].checkers.is_empty());
+        assert_eq!(snapshot.files[0].stale_checkers[0].fingerprint, fingerprint);
+        assert_eq!(snapshot.files[0].stale_checkers[0].user_id, "alice");
     }
 
     #[test]
